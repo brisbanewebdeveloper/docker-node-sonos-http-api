@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
-import { McpServer, isInitializeRequest } from '@modelcontextprotocol/server';
+import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { ChatTextValidationError, MAX_TEXT_LENGTH, normalizeChatText } from './normalize-chat-text.js';
 import {
@@ -15,7 +14,6 @@ const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 3101;
 const DEFAULT_PATH = '/mcp';
 const MAX_BODY_BYTES = 64 * 1024;
-const SESSION_HEADER = 'mcp-session-id';
 const EXPOSED_HEADERS = 'Mcp-Session-Id, Mcp-Protocol-Version';
 const TARGET_TYPES = ['room', 'all', 'preset'];
 
@@ -376,17 +374,9 @@ function createTextProcessingServer(options = {}) {
     }
   );
 
+  server.setResourceRequestHandlers();
+
   return server;
-}
-
-function getSessionId(req) {
-  const headerValue = req.headers[SESSION_HEADER];
-
-  if (Array.isArray(headerValue)) {
-    return headerValue[0];
-  }
-
-  return headerValue;
 }
 
 function setCorsHeaders(res) {
@@ -438,7 +428,7 @@ function readJsonBody(req) {
   });
 }
 
-function createHttpHandler(mcpServer, transports, routePath) {
+function createHttpHandler(options, routePath) {
   return async function handleHttpRequest(req, res) {
     setCorsHeaders(res);
 
@@ -468,40 +458,18 @@ function createHttpHandler(mcpServer, transports, routePath) {
     }
 
     try {
-      const sessionId = getSessionId(req);
       const body = req.method === 'GET' ? undefined : await readJsonBody(req);
-      const transport = sessionId ? transports.get(sessionId) : undefined;
-
-      if (transport) {
-        await transport.handleRequest(req, res, body);
-        return;
-      }
-
-      if (req.method === 'POST' && !sessionId && isInitializeRequest(body)) {
-        let createdTransport;
-        createdTransport = new NodeStreamableHTTPServerTransport({
-          sessionIdGenerator: () => randomUUID(),
-          onsessioninitialized: (newSessionId) => {
-            transports.set(newSessionId, createdTransport);
-          }
-        });
-
-        createdTransport.onclose = () => {
-          if (createdTransport.sessionId) {
-            transports.delete(createdTransport.sessionId);
-          }
-        };
-
-        await mcpServer.connect(createdTransport);
-        await createdTransport.handleRequest(req, res, body);
-        return;
-      }
-
-      sendJson(res, 400, {
-        error: sessionId
-          ? `No active MCP session found for ${sessionId}.`
-          : 'Send an initialize request before calling MCP tools.'
+      const mcpServer = createTextProcessingServer(options);
+      const transport = new NodeStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined
       });
+
+      await mcpServer.connect(transport);
+      await transport.handleRequest(req, res, body);
+
+      if (req.method !== 'GET') {
+        await transport.close();
+      }
     } catch (error) {
       const statusCode = error.message === 'Request body exceeds the 64KB limit.' ? 413 : 400;
       sendJson(res, statusCode, { error: error.message });
@@ -518,9 +486,7 @@ export async function startMcpTextServer(options = {}) {
     sonosApiTimeoutMs = DEFAULT_SONOS_API_TIMEOUT_MS
   } = options;
 
-  const transports = new Map();
-  const mcpServer = createTextProcessingServer({ sonosApiBaseUrl, sonosApiTimeoutMs });
-  const httpServer = http.createServer(createHttpHandler(mcpServer, transports, path));
+  const httpServer = http.createServer(createHttpHandler({ sonosApiBaseUrl, sonosApiTimeoutMs }, path));
 
   await new Promise((resolve, reject) => {
     httpServer.once('error', reject);
@@ -537,8 +503,6 @@ export async function startMcpTextServer(options = {}) {
     url: `http://${host}:${actualPort}${path}`,
     httpServer,
     async close() {
-      await Promise.all(Array.from(transports.values(), (transport) => transport.close()));
-      transports.clear();
       await new Promise((resolve, reject) => {
         httpServer.close((error) => {
           if (error) {

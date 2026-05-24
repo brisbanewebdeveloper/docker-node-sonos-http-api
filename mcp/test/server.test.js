@@ -48,6 +48,38 @@ async function withClient(options, run) {
   }
 }
 
+function readJsonRpcResponse(text) {
+  const dataLine = text.split('\n').find((line) => line.startsWith('data: '));
+  const payload = dataLine ? dataLine.slice('data: '.length) : text;
+
+  return JSON.parse(payload);
+}
+
+async function withRawMcpResponse(message, run) {
+  const startedServer = await startMcpTextServer({ port: 0 });
+
+  try {
+    const response = await fetch(startedServer.url, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json, text/event-stream',
+        'Content-Type': 'application/json',
+        'MCP-Protocol-Version': '2025-06-18'
+      },
+      body: JSON.stringify(message)
+    });
+    const text = await response.text();
+
+    await run({
+      response,
+      payload: readJsonRpcResponse(text),
+      text
+    });
+  } finally {
+    await startedServer.close();
+  }
+}
+
 test('MCP server exposes the text-processing tool', async () => {
   await withClient({}, async (client) => {
     const response = await client.listTools({});
@@ -56,6 +88,59 @@ test('MCP server exposes the text-processing tool', async () => {
       response.tools.map((tool) => tool.name).sort(),
       ['list-sonos-rooms', 'play-sonos-clip', 'process-chat-text', 'speak-on-sonos']
     );
+  });
+});
+
+test('MCP server lists resources without initialization', async () => {
+  await withRawMcpResponse({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'resources/list',
+    params: {}
+  }, async ({ response, payload }) => {
+    assert.equal(response.status, 200);
+    assert.deepEqual(payload, {
+      jsonrpc: '2.0',
+      id: 1,
+      result: {
+        resources: []
+      }
+    });
+  });
+});
+
+test('MCP server lists tools without initialization', async () => {
+  await withRawMcpResponse({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/list',
+    params: {}
+  }, async ({ response, payload }) => {
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      payload.result.tools.map((tool) => tool.name).sort(),
+      ['list-sonos-rooms', 'play-sonos-clip', 'process-chat-text', 'speak-on-sonos']
+    );
+  });
+});
+
+test('MCP server initialize response does not create a session', async () => {
+  await withRawMcpResponse({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: {
+        name: 'raw-mcp-test-client',
+        version: '1.0.0'
+      }
+    }
+  }, async ({ response, payload }) => {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('mcp-session-id'), null);
+    assert.equal(payload.result.protocolVersion, '2025-06-18');
   });
 });
 
