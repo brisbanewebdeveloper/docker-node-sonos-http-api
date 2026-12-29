@@ -8,6 +8,9 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: always
+    environment:
+      OPENAI_SECRET: ${OPENAI_SECRET:-}
+      OPENAI_VOICE: ${OPENAI_VOICE:-marin}
     # network_mode: "bridge"
     network_mode: "host"
     # ports:

@@ -128,7 +128,7 @@ function createSpeechToolSchema() {
     targetType: z.enum(TARGET_TYPES).describe('Where to speak: one room, all rooms, or a named preset.'),
     target: z.string().trim().min(1).max(120).optional().describe('Required room or preset name when targetType is not all.'),
     text: z.string().max(MAX_TEXT_LENGTH).describe('Plain chat text to speak on Sonos.'),
-    language: z.string().trim().min(1).max(120).optional().describe('Optional language or voice value for the configured TTS provider.'),
+    language: z.string().trim().min(1).max(120).optional().describe('Optional language or voice. Use openai:marin or openai for the server default only when authorized to send this text to OpenAI.'),
     volume: z.number().int().min(0).max(100).optional().describe('Optional announce volume from 0 to 100. Not supported for preset speech.')
   }).superRefine((value, ctx) => {
     requireTargetWhenNeeded(value, ctx);

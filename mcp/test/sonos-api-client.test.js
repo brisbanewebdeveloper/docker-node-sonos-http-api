@@ -36,6 +36,19 @@ async function withServer(handler, run) {
   }
 }
 
+test('explicit OpenAI voices use the existing language slot for every speech target', () => {
+  for (const [targetType, route] of [
+    ['room', '/Office/say'],
+    ['all', '/sayall'],
+    ['preset', '/saypreset/Office']
+  ]) {
+    const path = buildSpeechRequestPath({
+      targetType, target: 'Office', text: 'Team update', language: 'openai:marin'
+    });
+    assert.equal(path, route + '/Team%20update/openai%3Amarin');
+  }
+});
+
 test('buildSpeechRequestPath encodes all-room speech routes', () => {
   assert.equal(
     buildSpeechRequestPath({ targetType: 'all', text: 'Hello team', language: 'en-gb', volume: 42 }),

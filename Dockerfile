@@ -7,10 +7,16 @@ ENV ENDPOINT=${ENDPOINT:-http://localhost:5005}
 
 COPY node-sonos /app
 
-RUN apk add --no-cache curl && \
+RUN apk add --no-cache curl lame && \
+  mkdir -p cache && \
   chown -R node:node static cache && \
   npm install --omit=dev && \
+  npm install --prefix /app/openai --ignore-scripts --omit=dev ws@8.23.4 && \
+  mv lib/helpers/try-download-tts.js lib/helpers/legacy-download-tts.js && \
   rm -rf /tmp/* /root/.npm
+
+COPY openai/provider.js /app/openai/provider.js
+COPY openai/try-download-tts.js /app/lib/helpers/try-download-tts.js
 
 EXPOSE 5005
 

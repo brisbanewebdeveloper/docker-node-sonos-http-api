@@ -40,6 +40,28 @@ If you want to run in a swarm see an example setup here: https://github.com/pink
 
 If you're looking this as part of a bigger home automation piece you might also want to look at [my MQTT hack job](https://github.com/chrisns/sonos-mqtt).
 
+## Optional OpenAI speech
+
+The image wraps the pinned Sonos downloader at build time. Existing language and voice choices still use the original providers. Only use an OpenAI selector for text you authorize sending to OpenAI. Tell listeners that the voice is AI-generated.
+
+1. Use a checkout with the pinned `node-sonos` submodule populated and rebuild the Sonos image. The build installs `ws` for Realtime and LAME for MP3 encoding.
+2. Supply `OPENAI_SECRET` through the Sonos container's runtime environment using your secret manager. The example Compose service forwards it from the host. Leave it empty to disable OpenAI. Keep the key out of URLs, MCP arguments, build arguments and tracked files.
+3. Set the existing language or voice argument to `openai:marin` for an explicit voice or `openai` for the server's `OPENAI_VOICE` (default `marin`). For example, these HTTP paths trigger speech and can incur API charges.
+
+```text
+/Office/say/Dinner%20is%20ready/openai:marin/35
+/sayall/Dinner%20is%20ready/openai/35
+/saypreset/Dinner%20Bell/Dinner%20is%20ready/openai:cedar
+```
+
+For MCP, use `speak-on-sonos` with `{"targetType":"room","target":"Office","text":"Dinner is ready","language":"openai:marin","volume":35}`. Set `SONOS_API_TIMEOUT_MS=45000` on the MCP sidecar for longer requests. Its default 10-second timeout can expire while synthesis continues.
+
+The server requests a verbatim reading from `gpt-realtime-2.1-mini` and converts 24 kHz mono PCM to MP3. Review important announcements for accuracy. Explicit OpenAI requests fail on missing credentials, unsupported voices, provider errors or a 30-second Realtime timeout. They never fall back to another provider.
+
+The server retains up to 64 OpenAI MP3s in `static/tts`, keyed by script and synthesis settings. The HTTP API serves these files under `/tts/`. Restrict access to trusted clients because callers can trigger paid synthesis and request URLs can expose the script in logs.
+
+Run `node --test openai/provider.test.js` with LAME on PATH for offline tests using simulated events and silence.
+
 ## Updating the `node-sonos` submodule
 
 This repository tracks `node-sonos/` as a Git submodule. If you change files inside `node-sonos/`, you need two commits:
