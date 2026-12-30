@@ -239,6 +239,15 @@ export function createSonosApiClient(options = {}) {
 
   return {
     getCapabilities,
+    async stopAnnouncement({ targetType, target }) {
+      const path = targetType === 'all' ? '/stopannouncement/all' :
+        `/stopannouncement/${targetType}/${encodeSegment(target)}`;
+      const { body } = await sendRequest(path);
+      if (body?.status !== 'success' || !Number.isSafeInteger(body.cancelled) || body.cancelled < 0) {
+        throw new SonosApiError('Invalid announcement cancellation response.');
+      }
+      return body.cancelled;
+    },
     async listRooms() {
       return sendRequest('/zones');
     },

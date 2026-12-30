@@ -406,6 +406,30 @@ function createTextProcessingServer(options = {}) {
     }
   );
 
+  server.registerTool(
+    'stop-sonos-announcement',
+    {
+      title: 'Stop Sonos announcement',
+      description: 'Cancel speech or clips for the original target. Use all only for all-room announcements. Ordinary music is left alone.',
+      inputSchema: z.strictObject({
+        targetType: z.enum(TARGET_TYPES),
+        target: z.string().trim().min(1).max(120).refine(name => name !== '.' && name !== '..').optional()
+      }).superRefine(requireTargetWhenNeeded),
+      outputSchema: z.object({ cancelled: z.number().int().nonnegative() })
+    },
+    async options => {
+      try {
+        const cancelled = await sonosClient.stopAnnouncement(options);
+        return {
+          content: [{ type: 'text', text: cancelled ? `Cancelled ${cancelled} announcement(s).` : 'No matching announcement.' }],
+          structuredContent: { cancelled }
+        };
+      } catch (error) {
+        return buildToolError(error, 'Unable to stop Sonos announcement.');
+      }
+    }
+  );
+
   server.setResourceRequestHandlers();
 
   return server;

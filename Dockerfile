@@ -19,6 +19,10 @@ COPY openai/provider.js /app/openai/provider.js
 COPY openai/capabilities.js openai/install.js /app/openai/
 COPY openai/try-download-tts.js /app/lib/helpers/try-download-tts.js
 RUN node openai/install.js
+COPY announcements/manager.js /app/lib/helpers/announcement-manager.js
+COPY announcements/stop.js /app/lib/actions/stopannouncement.js
+COPY announcements/install.js /app/announcements/install.js
+RUN node announcements/install.js
 
 EXPOSE 5005
 

@@ -87,7 +87,7 @@ test('MCP server exposes the text-processing tool', async () => {
 
     assert.deepEqual(
       response.tools.map((tool) => tool.name).sort(),
-      ['get-sonos-capabilities', 'list-sonos-rooms', 'play-sonos-clip', 'process-chat-text', 'speak-on-sonos']
+      ['get-sonos-capabilities', 'list-sonos-rooms', 'play-sonos-clip', 'process-chat-text', 'speak-on-sonos', 'stop-sonos-announcement']
     );
   });
 });
@@ -120,7 +120,7 @@ test('MCP server lists tools without initialization', async () => {
     assert.equal(response.status, 200);
     assert.deepEqual(
       payload.result.tools.map((tool) => tool.name).sort(),
-      ['get-sonos-capabilities', 'list-sonos-rooms', 'play-sonos-clip', 'process-chat-text', 'speak-on-sonos']
+      ['get-sonos-capabilities', 'list-sonos-rooms', 'play-sonos-clip', 'process-chat-text', 'speak-on-sonos', 'stop-sonos-announcement']
     );
   });
 });
@@ -412,6 +412,28 @@ test('MCP server surfaces missing room errors from the Sonos API', async () => {
       assert.equal(result.isError, true);
       assert.equal(result.content[0].type, 'text');
       assert.match(result.content[0].text, /Player 'Office' not found/);
+    });
+  });
+});
+
+test('announcement cancellation validates targets and sends only the scoped request', async () => {
+  const paths = [];
+  await withServer((req, res) => {
+    paths.push(req.url);
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ status: 'success', cancelled: 1 }));
+  }, async ({ url }) => {
+    await withClient({ sonosApiBaseUrl: url }, async client => {
+      const stop = args => client.callTool({ name: 'stop-sonos-announcement', arguments: args });
+      for (const args of [{ targetType: 'room' }, { targetType: 'all', target: 'Room' },
+        { targetType: 'preset', target: '..' }]) {
+        assert.equal((await stop(args)).isError, true);
+      }
+      for (const args of [{ targetType: 'room', target: 'Front Room' },
+        { targetType: 'preset', target: 'A/B' }, { targetType: 'all' }]) {
+        assert.deepEqual((await stop(args)).structuredContent, { cancelled: 1 });
+      }
+      assert.deepEqual(paths, ['/stopannouncement/room/Front%20Room', '/stopannouncement/preset/A%2FB', '/stopannouncement/all']);
     });
   });
 });

@@ -35,6 +35,13 @@ test('image overlay discovers runtime settings and returns fresh and cached synt
     write('openai/' + file, fs.readFileSync(path.join(__dirname, file)));
   }
   install(root);
+  for (const action of ['clip', 'clipall', 'clippreset']) {
+    const file = 'lib/actions/' + action + '.js';
+    write(file, fs.readFileSync(path.join(source, file)));
+  }
+  write('lib/helpers/announcement-manager.js', fs.readFileSync(path.join(__dirname, '../announcements/manager.js')));
+  write('lib/actions/stopannouncement.js', fs.readFileSync(path.join(__dirname, '../announcements/stop.js')));
+  require('../announcements/install')(root);
 
   // Replace only external services, playback, and local configuration.
   write('settings.js', "module.exports = { webroot: __dirname, aws: { name: 'AmyNeural', credentials: { key: 'private' } } };");
@@ -42,7 +49,7 @@ test('image overlay discovers runtime settings and returns fresh and cached synt
   write('lib/presets-loader.js', 'module.exports = { Dinner: {} };');
   write('lib/helpers/file-duration.js', 'module.exports = async () => 1000;');
   write('lib/helpers/http-event-server.js', 'module.exports = class {};');
-  for (const name of ['single-player', 'all-player', 'preset']) {
+  for (const name of ['all-player', 'preset']) {
     write('lib/helpers/' + name + '-announcement.js', 'module.exports = async () => {};');
   }
   write('node_modules/sonos-discovery/lib/helpers/require-dir.js', "module.exports = require('../../../../lib/helpers/require-dir');");
@@ -76,7 +83,21 @@ test('image overlay discovers runtime settings and returns fresh and cached synt
     };`);
   const HttpAPI = require(path.join(root, 'lib/sonos-http-api'));
   const settings = require(path.join(root, 'settings'));
-  const player = { system: {} };
+  const player = Object.assign(new (require('node:events').EventEmitter)(), { system: {} });
+  write('lib/helpers/is-radio-or-line-in.js', fs.readFileSync(path.join(source, 'lib/helpers/is-radio-or-line-in.js')));
+  Object.assign(player, {
+    uuid: 'a', coordinator: player, roomName: 'Room', avTransportUri: 'music',
+    state: { volume: 19, playbackState: 'PLAYING', playMode: { repeat: false } },
+    async stop() { commands.push('stop'); }
+  });
+  const commands = [];
+  player.system.zones = [{ coordinator: player, members: [player] }];
+  player.system.localEndpoint = 'localhost';
+  player.system.applyPreset = async preset => {
+    player.avTransportUri = preset.uri;
+    commands.push(preset.uri);
+    setImmediate(() => player.emit('transport-state', { playbackState: 'STOPPED' }));
+  };
   const api = new HttpAPI({
     on() {}, zones: [], getPlayer: name => name === 'Room' ? player : null, getAnyPlayer: () => player
   }, settings);
@@ -93,6 +114,7 @@ test('image overlay discovers runtime settings and returns fresh and cached synt
   assert.ok(capabilities.providers.microsoft.voices.includes('ZiraRUS'));
   assert.doesNotMatch(JSON.stringify(capabilities), /private|credentials/);
   api.discovery.zones.push({});
+  assert.deepEqual(await request('/stopannouncement/all'), { status: 'success', cancelled: 0 });
   api.registerAction('other', (player, values) => values);
   assert.deepEqual(await request('/other/value?x=1'), ['value?x=1']);
   const calls = require(path.join(root, 'node_modules/aws-sdk')).calls;
@@ -116,4 +138,11 @@ test('image overlay discovers runtime settings and returns fresh and cached synt
   assert.equal(requests[0].input[0].content[0].text, 'Hi');
   assert.match(requests[0].instructions, /slow & warm/);
   assert.equal(calls.length, 1);
+  commands.length = 0;
+  const clip = request('/Room/clip/bell.mp3');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(await request('/stopannouncement/room/Room'), { status: 'success', cancelled: 1 });
+  await clip;
+  assert.match(commands[0], /\/clips\/bell\.mp3$/);
+  assert.deepEqual(commands.slice(1), ['stop', 'music']);
 });
