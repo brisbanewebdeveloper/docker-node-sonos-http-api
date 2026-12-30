@@ -1,5 +1,32 @@
+import * as z from 'zod/v4';
+
 const DEFAULT_SONOS_API_BASE_URL = 'http://127.0.0.1:5005';
 const DEFAULT_SONOS_API_TIMEOUT_MS = 10_000;
+
+const providerName = z.enum(['openai', 'polly', 'elevenlabs', 'macSay', 'microsoft', 'voicerss', 'google']);
+const selection = z.object({
+  voice: z.string().nullable(),
+  engine: z.string().nullable(),
+  language: z.string().optional()
+});
+export const speechSchema = selection.extend({ provider: providerName });
+const providerSchema = selection.extend({
+  enabled: z.boolean(),
+  voices: z.array(z.string()),
+  selectors: z.array(z.string()).optional(),
+  deliveryInstructions: z.boolean().optional(),
+  maxDeliveryLength: z.number().int().positive().optional()
+});
+const targets = z.array(z.enum(['room', 'all', 'preset']));
+export const capabilitiesSchema = z.object({
+  defaultProvider: providerName,
+  providers: z.partialRecord(providerName, providerSchema),
+  audio: z.object({
+    speech: z.boolean(), clips: z.boolean(), soundEffects: z.boolean(), music: z.boolean(),
+    targets, volume: targets
+  })
+});
+export const deliverySchema = z.string().min(1).max(500).regex(/^[^\x00-\x1f\x7f]+$/).regex(/\S/);
 
 export class SonosApiError extends Error {
   constructor(message, options = {}) {
@@ -157,8 +184,9 @@ export function createSonosApiClient(options = {}) {
   const baseUrl = ensureAbsoluteBaseUrl(options.baseUrl || DEFAULT_SONOS_API_BASE_URL);
   const timeoutMs = ensureTimeout(options.timeoutMs || DEFAULT_SONOS_API_TIMEOUT_MS);
 
-  async function sendRequest(requestPath) {
+  async function sendRequest(requestPath, deliveryInstructions) {
     const requestUrl = toJoinedPath(baseUrl, requestPath);
+    if (deliveryInstructions !== undefined) requestUrl.searchParams.set('deliveryInstructions', deliveryInstructions);
 
     let response;
 
@@ -194,13 +222,42 @@ export function createSonosApiClient(options = {}) {
     };
   }
 
+  async function getCapabilities() {
+    let result;
+    try {
+      result = await sendRequest('/sonos-capabilities');
+    } catch (error) {
+      if (!error.statusCode) throw error;
+      throw new SonosApiError('Sonos capabilities unavailable. Check the backend version and configuration.');
+    }
+    const parsed = capabilitiesSchema.safeParse(result.body);
+    if (!parsed.success || !parsed.data.providers[parsed.data.defaultProvider]?.enabled) {
+      throw new SonosApiError('Sonos backend returned invalid capabilities.');
+    }
+    return parsed.data;
+  }
+
   return {
+    getCapabilities,
     async listRooms() {
       return sendRequest('/zones');
     },
     async speak(options) {
       const requestPath = buildSpeechRequestPath(options);
-      return sendRequest(requestPath);
+      const { deliveryInstructions, language } = options;
+      if (deliveryInstructions !== undefined) {
+        const match = /^openai(?::([a-z]+))?$/i.exec(language);
+        if (!match || !deliverySchema.safeParse(deliveryInstructions).success) {
+          throw new SonosApiError('Valid deliveryInstructions require explicit OpenAI speech.');
+        }
+        const { openai } = (await getCapabilities()).providers;
+        const voice = match?.[1]?.toLowerCase() || openai?.voice;
+        if (!openai?.enabled || !openai.deliveryInstructions || !openai.voices.includes(voice)
+            || deliveryInstructions.length > (openai.maxDeliveryLength ?? 0)) {
+          throw new SonosApiError('Backend does not support this OpenAI voice or delivery instructions.');
+        }
+      }
+      return sendRequest(requestPath, deliveryInstructions);
     },
     async playClip(options) {
       const requestPath = buildClipRequestPath(options);

@@ -16,7 +16,9 @@ RUN apk add --no-cache curl lame && \
   rm -rf /tmp/* /root/.npm
 
 COPY openai/provider.js /app/openai/provider.js
+COPY openai/capabilities.js openai/install.js /app/openai/
 COPY openai/try-download-tts.js /app/lib/helpers/try-download-tts.js
+RUN node openai/install.js
 
 EXPOSE 5005
 

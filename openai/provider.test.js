@@ -7,6 +7,25 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const createDispatcher = require('./provider');
+const capabilities = require('./capabilities');
+
+test('configured order determines defaults and discovery never exposes credentials', () => {
+  const providers = [{ id: 'elevenlabs' }, { id: 'polly' }, { id: 'google' }];
+  const settings = { elevenlabs: { auth: { apiKey: 'private' } } };
+  const fallback = capabilities(settings, providers, { OPENAI_SECRET: ' ', OPENAI_VOICE: 'unknown' });
+  assert.equal(fallback.defaultProvider, 'google');
+  assert.equal(fallback.providers.google.language, 'en');
+  assert.equal(fallback.providers.openai.enabled, false);
+  assert.equal(fallback.providers.openai.voice, null);
+  assert.doesNotMatch(JSON.stringify(fallback), /private|unknown/);
+  settings.aws = { engine: 'generative' };
+  const polly = capabilities(settings, providers, {});
+  assert.equal(polly.defaultProvider, 'polly');
+  assert.equal(polly.providers.polly.voice, 'Joanna');
+  assert.equal(polly.providers.polly.engine, 'generative');
+  settings.elevenlabs.config = { voiceId: 'test' };
+  assert.equal(capabilities(settings, providers, {}).defaultProvider, 'elevenlabs');
+});
 
 async function fixture(t, events, options = {}) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'sonos-tts-'));
@@ -62,6 +81,24 @@ test('explicit requests require a key and a supported voice before connecting', 
 
 const delta = { type: 'response.output_audio.delta', delta: Buffer.alloc(24000).toString('base64') };
 const done = { type: 'response.done', response: { status: 'completed' } };
+
+test('delivery is bounded, explicit, separate from the script and part of cache identity', async t => {
+  const { download, requests } = await fixture(t, [delta, done]);
+  for (const deliveryInstructions of [null, [], ' ', 'a\nb', 'x'.repeat(501)]) {
+    await assert.rejects(download('Hi', 'openai', { deliveryInstructions }), /deliveryInstructions/);
+  }
+  const query = { deliveryInstructions: 'Slow & warm' };
+  await assert.rejects(download('Hi', 'Amy', query), /explicit/);
+  const text = '  Hello!\nDo not skip.  ';
+  const first = await download(text, 'openai', query);
+  assert.deepEqual(first.speech, { provider: 'openai', voice: 'cedar', engine: 'gpt-realtime-2.1-mini' });
+  assert.deepEqual(await download(text, 'openai:cedar', query), first);
+  assert.equal(requests[0].response.input[0].content[0].text, text);
+  assert.match(requests[0].response.instructions, /Slow & warm/);
+  assert.notEqual((await download(text, 'openai', { deliveryInstructions: 'Fast' })).uri, first.uri);
+  assert.notEqual((await download(text, 'openai')).uri, first.uri);
+  assert.equal(requests.length, 3);
+});
 
 test('raw and encoded voices share an atomic MP3 and distinct scripts and voices get separate files', async t => {
   const { download, requests, directory } = await fixture(t, [delta, delta, done]);

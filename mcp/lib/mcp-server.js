@@ -4,6 +4,9 @@ import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { ChatTextValidationError, MAX_TEXT_LENGTH, normalizeChatText } from './normalize-chat-text.js';
 import {
+  capabilitiesSchema,
+  deliverySchema,
+  speechSchema,
   createSonosApiClient,
   DEFAULT_SONOS_API_BASE_URL,
   DEFAULT_SONOS_API_TIMEOUT_MS,
@@ -128,7 +131,8 @@ function createSpeechToolSchema() {
     targetType: z.enum(TARGET_TYPES).describe('Where to speak: one room, all rooms, or a named preset.'),
     target: z.string().trim().min(1).max(120).optional().describe('Required room or preset name when targetType is not all.'),
     text: z.string().max(MAX_TEXT_LENGTH).describe('Plain chat text to speak on Sonos.'),
-    language: z.string().trim().min(1).max(120).optional().describe('Optional language or voice. Use openai:marin or openai for the server default only when authorized to send this text to OpenAI.'),
+    language: z.string().trim().min(1).max(120).optional().describe('Omit for the backend default. Legacy selectors depend on the configured provider, e.g. AmyNeural for Polly. Only when authorized to send text to OpenAI, use openai or openai:marin.'),
+    deliveryInstructions: deliverySchema.optional().describe('OpenAI only. Up to 500 single-line characters for tone, pacing or emphasis. Keep the spoken script in text.'),
     volume: z.number().int().min(0).max(100).optional().describe('Optional announce volume from 0 to 100. Not supported for preset speech.')
   }).superRefine((value, ctx) => {
     requireTargetWhenNeeded(value, ctx);
@@ -185,7 +189,29 @@ function createTextProcessingServer(options = {}) {
       version: '1.0.0'
     },
     {
-      instructions: 'Use process-chat-text with a single plain UTF-8 string intended for a chat session. Use list-sonos-rooms to discover available rooms before calling speak-on-sonos or play-sonos-clip when the room name is unknown.'
+      instructions: 'Use get-sonos-capabilities for speech providers, defaults, voices and playback options. Use list-sonos-rooms for room names. Speak or play clips only when requested. Explicit OpenAI speech sends text and delivery directions externally and may incur charges.'
+    }
+  );
+
+  server.registerTool(
+    'get-sonos-capabilities',
+    {
+      title: 'Get Sonos capabilities',
+      description: 'Read runtime speech providers, defaults, known voices, delivery limits and audio targets without playing audio or calling a speech service. Enabled indicates configuration, not verified access.',
+      inputSchema: z.object({}),
+      outputSchema: capabilitiesSchema,
+      annotations: { readOnlyHint: true, idempotentHint: true }
+    },
+    async () => {
+      try {
+        const capabilities = await sonosClient.getCapabilities();
+        return {
+          content: [{ type: 'text', text: JSON.stringify(capabilities) }],
+          structuredContent: capabilities
+        };
+      } catch (error) {
+        return buildToolError(error, 'Unable to read Sonos capabilities.');
+      }
     }
   );
 
@@ -272,7 +298,7 @@ function createTextProcessingServer(options = {}) {
     'speak-on-sonos',
     {
       title: 'Speak on Sonos',
-      description: 'Send plain text to the existing Sonos HTTP API so one room, all rooms, or a preset can speak it aloud.',
+      description: 'Speak aloud in a room, all rooms or a preset. Check get-sonos-capabilities for selectors. OpenAI requires explicit authorization and may incur charges. The speech result identifies the backend selection when reported.',
       inputSchema: createSpeechToolSchema(),
       outputSchema: z.object({
         action: z.literal('speak-on-sonos'),
@@ -281,13 +307,14 @@ function createTextProcessingServer(options = {}) {
         normalizedText: z.string(),
         changed: z.boolean(),
         language: z.string().nullable(),
+        speech: speechSchema.nullable(),
         volume: z.number().int().nullable(),
         requestPath: z.string(),
         statusCode: z.number().int(),
         sonosResponse: z.unknown()
       })
     },
-    async ({ targetType, target, text, language, volume }) => {
+    async ({ targetType, target, text, language, volume, deliveryInstructions }) => {
       try {
         const normalized = normalizeChatText(text);
         const result = await sonosClient.speak({
@@ -295,14 +322,18 @@ function createTextProcessingServer(options = {}) {
           target,
           text: normalized.normalizedText,
           language,
+          deliveryInstructions,
           volume
         });
+        const reported = speechSchema.safeParse(result.body?.speech);
+        const speech = reported.success ? reported.data : null;
 
         return {
           content: [
             {
               type: 'text',
               text: `Delegated speech to ${describeTarget(targetType, target)}.`
+                + (speech ? ' ' + JSON.stringify(speech) : ' Backend did not report synthesis details.')
             }
           ],
           structuredContent: {
@@ -312,6 +343,7 @@ function createTextProcessingServer(options = {}) {
             normalizedText: normalized.normalizedText,
             changed: normalized.changed,
             language: language || null,
+            speech,
             volume: volume ?? null,
             requestPath: result.requestPath,
             statusCode: result.statusCode,
@@ -328,7 +360,7 @@ function createTextProcessingServer(options = {}) {
     'play-sonos-clip',
     {
       title: 'Play Sonos clip',
-      description: 'Play an existing clip file through the Sonos HTTP API in one room, all rooms, or a preset.',
+      description: 'Play an existing file from the backend clips directory aloud in a room, all rooms or a preset. Supply a filename only. This does not synthesize speech.',
       inputSchema: createClipToolSchema(),
       outputSchema: z.object({
         action: z.literal('play-sonos-clip'),

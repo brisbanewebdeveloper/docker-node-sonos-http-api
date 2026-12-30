@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { startMcpTextServer } from '../lib/mcp-server.js';
+import capabilities from '../../openai/capabilities.js';
 
 async function withServer(handler, run) {
   const server = http.createServer(handler);
@@ -86,7 +87,7 @@ test('MCP server exposes the text-processing tool', async () => {
 
     assert.deepEqual(
       response.tools.map((tool) => tool.name).sort(),
-      ['list-sonos-rooms', 'play-sonos-clip', 'process-chat-text', 'speak-on-sonos']
+      ['get-sonos-capabilities', 'list-sonos-rooms', 'play-sonos-clip', 'process-chat-text', 'speak-on-sonos']
     );
   });
 });
@@ -119,7 +120,7 @@ test('MCP server lists tools without initialization', async () => {
     assert.equal(response.status, 200);
     assert.deepEqual(
       payload.result.tools.map((tool) => tool.name).sort(),
-      ['list-sonos-rooms', 'play-sonos-clip', 'process-chat-text', 'speak-on-sonos']
+      ['get-sonos-capabilities', 'list-sonos-rooms', 'play-sonos-clip', 'process-chat-text', 'speak-on-sonos']
     );
   });
 });
@@ -267,6 +268,74 @@ test('MCP server surfaces room discovery errors from the Sonos API', async () =>
   });
 });
 
+test('MCP discovery projects public settings and styled requests preserve the backend selection', async () => {
+  const config = capabilities({ aws: { name: 'Amy', credentials: { key: 'private' } } },
+    [{ id: 'polly' }, { id: 'google' }], { OPENAI_SECRET: 'private', OPENAI_VOICE: 'cedar' });
+  config.providers.openai.secret = 'private';
+  const urls = [];
+  const speech = { provider: 'openai', voice: 'cedar', engine: 'gpt-realtime-2.1-mini' };
+  await withServer((req, res) => {
+    urls.push(req.url);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify(req.url === '/sonos-capabilities' ? config : { status: 'success', speech }));
+  }, async ({ url }) => {
+    await withClient({ sonosApiBaseUrl: url }, async client => {
+      const result = await client.callTool({ name: 'get-sonos-capabilities', arguments: {} });
+      assert.equal(result.structuredContent.defaultProvider, 'polly');
+      assert.equal(result.structuredContent.providers.openai.voice, 'cedar');
+      assert.deepEqual(result.structuredContent.providers.openai.selectors, ['openai', 'openai:<voice>']);
+      assert.equal(result.structuredContent.providers.openai.deliveryInstructions, true);
+      assert.deepEqual(result.structuredContent.audio, {
+        speech: true, clips: true, soundEffects: false, music: false,
+        targets: ['room', 'all', 'preset'], volume: ['room', 'all']
+      });
+      assert.doesNotMatch(JSON.stringify(result), /private/);
+      assert.deepEqual(urls, ['/sonos-capabilities']);
+      for (const [targetType, target, path] of [
+        ['room', 'Office', '/Office/say/Hello/openai'],
+        ['all', undefined, '/sayall/Hello/openai'],
+        ['preset', 'Bell', '/saypreset/Bell/Hello/openai']
+      ]) {
+        const deliveryInstructions = 'Slow & warm + 50% / 日本語';
+        const answer = await client.callTool({
+          name: 'speak-on-sonos',
+          arguments: { targetType, target, text: 'Hello', language: 'openai', deliveryInstructions }
+        });
+        assert.deepEqual(answer.structuredContent.speech, speech);
+        assert.equal(answer.structuredContent.requestPath, path);
+        assert.equal(urls.at(-1), path + '?' + new URLSearchParams({ deliveryInstructions }));
+      }
+    });
+  });
+});
+
+test('invalid directions and old backends cannot trigger styled announcements', async () => {
+  const urls = [];
+  await withServer((req, res) => {
+    urls.push(req.url);
+    res.statusCode = 404;
+    res.end('private');
+  }, async ({ url }) => {
+    await withClient({ sonosApiBaseUrl: url }, async client => {
+      const speak = (language, deliveryInstructions) => client.callTool({
+        name: 'speak-on-sonos', arguments: { targetType: 'all', text: 'Hello', language, deliveryInstructions }
+      });
+      for (const language of [undefined, 'Amy', 'openai:']) {
+        assert.equal((await speak(language, 'slow')).isError, true);
+      }
+      for (const invalid of ['  ', 'a\nb', 'x'.repeat(501)]) {
+        assert.equal((await speak('openai', invalid)).isError, true);
+      }
+      assert.deepEqual(urls, []);
+      const answer = await speak('openai', 'slow');
+      assert.equal(answer.isError, true);
+      assert.match(answer.content[0].text, /capabilities unavailable/);
+      assert.doesNotMatch(JSON.stringify(answer), /private/);
+      assert.deepEqual(urls, ['/sonos-capabilities']);
+    });
+  });
+});
+
 test('MCP server delegates room speech requests to the Sonos API', async () => {
   await withServer((req, res) => {
     assert.equal(req.url, '/Office/say/hello%20team/en-gb/55');
@@ -287,12 +356,13 @@ test('MCP server delegates room speech requests to the Sonos API', async () => {
       });
 
       assert.notEqual(result.isError, true);
-      assert.deepEqual(result.content, [{ type: 'text', text: 'Delegated speech to room "Office".' }]);
+      assert.match(result.content[0].text, /Backend did not report/);
       assert.deepEqual(result.structuredContent, {
         action: 'speak-on-sonos',
         targetType: 'room',
         target: 'Office',
         normalizedText: 'hello team',
+        speech: null,
         changed: true,
         language: 'en-gb',
         volume: 55,
