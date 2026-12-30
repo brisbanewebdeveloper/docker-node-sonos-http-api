@@ -47,6 +47,63 @@ function fixture(t) {
   return { player, system, commands, run, manager, stop: values => stop(player, values) };
 }
 
+function addRoom(system, uuid, roomName) {
+  const member = Object.assign(new EventEmitter(), {
+    uuid, system, roomName, avTransportUri: 'music-' + uuid,
+    state: { volume: 14, playbackState: 'PLAYING', playMode: { repeat: false } }
+  });
+  member.coordinator = member;
+  system.players.push(member);
+  system.zones.push({ coordinator: member, members: [member] });
+  system.getPlayer = name => system.players.find(p => p.roomName.toLowerCase() === name.toLowerCase());
+  return member;
+}
+
+test('preset matches mixed-case members, preserves changed sources and leaves unrelated zones alone',
+  { timeout: 1500 }, async t => {
+    const { player, system, manager, commands, stop } = fixture(t);
+    const hall = addRoom(system, 'b', 'Hall');
+    const office = addRoom(system, 'c', 'Office');
+    const kitchen = addRoom(system, 'd', 'Kitchen');
+    const ready = once(system, 'playing');
+    player.play = async () => system.emit('playing');
+    system.applyPreset = async options => {
+      commands.push(options);
+      const coordinator = system.getPlayer(options.players[0].roomName);
+      coordinator.avTransportUri = options.uri;
+      if (options.uri === 'clip') {
+        assert.ok(!options.pauseOthers);
+        hall.avTransportUri = kitchen.avTransportUri = 'x-rincon:a';
+        system.zones = [{ coordinator: player, members: [player, hall, kitchen] }, system.zones[2]];
+      }
+    };
+    const request = manager.wrap('preset', () => manager.preset(system, 'clip', {
+      players: [{ roomName: 'front room' }, { roomName: 'HALL' }, { roomName: 'Kitchen' }]
+    }, 60000))(player, ['Dinner']);
+    await ready;
+    assert.equal((await stop(['preset', 'dinner'])).cancelled, 0);
+    office.avTransportUri = 'new office music';
+    hall.avTransportUri = 'new hall music';
+    await Promise.all([request, stop(['preset', 'Dinner'])]);
+    assert.deepEqual(commands.filter(c => c.players).map(c => c.uri), ['clip', 'music', 'music-d']);
+    assert.equal(office.avTransportUri, 'new office music');
+    assert.equal(hall.avTransportUri, 'new hall music');
+  });
+
+test('original group remains reserved after a split and room stop ignores case', async t => {
+  const { player, system, manager, run, stop } = fixture(t);
+  const hall = addRoom(system, 'b', 'Hall');
+  system.zones = [{ id: 'original', coordinator: player, members: [player, hall] }];
+  hall.coordinator = player;
+  const request = run();
+  hall.coordinator = hall;
+  system.zones = [{ coordinator: player, members: [player] }, { id: 'original', coordinator: hall, members: [hall] }];
+  await assert.rejects(manager.wrap('room', () => manager.room(hall, 'second', 20, 60000))(hall, []), /overlapping/);
+  assert.equal((await stop(['room', 'front%20ROOM'])).cancelled, 1);
+  await request;
+  assert.equal(player.avTransportUri, 'x-rincon:b');
+});
+
 for (const scope of ['room', 'preset', 'all']) {
   test(scope + ' cancellation stops once and restores promptly', { timeout: 1500 }, async t => {
     const { run, system, player, commands, stop } = fixture(t);

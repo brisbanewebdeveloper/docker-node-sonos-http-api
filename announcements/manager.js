@@ -8,7 +8,7 @@ const active = new Set();
 function wrap(scope, action) {
   return async (player, values, query) => {
     const system = player.system;
-    const target = scope === 'room' ? player.roomName :
+    const target = scope === 'room' ? player.roomName.toLowerCase() :
       scope === 'preset' ? decodeURIComponent(values[0]) : undefined;
     const session = { system, scope, target, controller: new AbortController() };
     active.add(session);
@@ -21,6 +21,7 @@ function wrap(scope, action) {
 }
 
 async function stop(system, scope, target) {
+  if (scope === 'room') target = target.toLowerCase();
   const matches = [...active].filter(item =>
     item.system === system && item.scope === scope && item.target === target &&
     !item.restoring && !item.controller.signal.aborted);
@@ -64,9 +65,9 @@ function snapshot(player) {
   return preset;
 }
 
-function backup(system, player, grouped) {
+function backup(system, player, grouped, selected) {
   if (grouped) {
-    return system.zones.map(zone => {
+    return system.zones.filter(zone => zone.members.some(member => selected.includes(member.uuid))).map(zone => {
       const preset = snapshot(zone.coordinator);
       for (const member of zone.members) {
         if (member.uuid !== zone.coordinator.uuid) {
@@ -87,7 +88,7 @@ function backup(system, player, grouped) {
 async function play(session, player, preset, duration) {
   const { system, controller: { signal }, scope } = session;
   const grouped = scope !== 'room';
-  const saved = backup(system, player, grouped);
+  const saved = backup(system, player, grouped, session.selected);
   session.player = player;
   try {
     if (scope === 'preset') await player.pause().catch(() => {});
@@ -96,7 +97,7 @@ async function play(session, player, preset, duration) {
     if (grouped && !signal.aborted) {
       const ready = zones => zones.some(zone => zone.coordinator.uuid === player.uuid &&
         zone.members.length === preset.players.length &&
-        preset.players.every(p => zone.members.some(m => m.roomName === p.roomName)));
+        zone.members.every(member => session.selected.includes(member.uuid)));
       if (!ready(system.zones)) await wait(system, 'topology-change', ready, 10000, signal, true);
       if (!signal.aborted) await player.play();
     }
@@ -114,6 +115,15 @@ async function play(session, player, preset, duration) {
         try { await player.stop(); } catch (error) { errors.push(error); }
       }
       for (const prior of saved) {
+        // A second coordinator may have left the announcement for a new source.
+        // Check again before each restore, since earlier commands can take time.
+        if (grouped && prior.players.some(info => {
+          const member = system.getPlayer(info.roomName);
+          if (!member) return true;
+          const uri = member.avTransportUri;
+          return uri !== session.sources.get(member.uuid) && uri !== preset.uri &&
+            uri !== 'x-rincon:' + player.uuid;
+        })) continue;
         const zone = prior.group && system.zones.find(item => item.id === prior.group);
         if (zone && zone.coordinator.uuid !== player.uuid) prior.uri = 'x-rincon:' + zone.coordinator.uuid;
         try { await system.applyPreset(prior); } catch (error) { errors.push(error); }
@@ -126,13 +136,22 @@ async function play(session, player, preset, duration) {
 function start(player, preset, duration) {
   const session = context.getStore();
   if (session.controller.signal.aborted) return Promise.resolve();
+  session.selected = session.scope === 'room' ? [player.uuid] :
+    preset.players.map(info => session.system.getPlayer(info.roomName).uuid);
+  // Remember membership before applyPreset splits the original group.
+  session.members = session.system.zones
+    .find(zone => zone.coordinator.uuid === player.coordinator.uuid).members.map(member => member.uuid);
   for (const other of active) {
     if (other.system === session.system && other.player &&
-        (session.scope !== 'room' || other.scope !== 'room' || other.player === player)) {
+        (session.scope !== 'room' || other.scope !== 'room' ||
+          session.members.some(uuid => other.members.includes(uuid)))) {
       throw new Error('An overlapping announcement is already active');
     }
   }
   session.originalUri = player.avTransportUri;
+  if (session.scope !== 'room') {
+    session.sources = new Map(session.system.players.map(member => [member.uuid, member.avTransportUri]));
+  }
   session.playback = play(session, player, preset, duration);
   return session.playback;
 }
@@ -143,7 +162,7 @@ function room(player, uri, volume, duration) {
 
 function preset(system, uri, options, duration) {
   return start(system.getPlayer(options.players[0].roomName), {
-    uri, players: options.players, playMode: options.playMode, pauseOthers: true, state: 'STOPPED'
+    uri, players: options.players, playMode: options.playMode, state: 'STOPPED'
   }, duration);
 }
 

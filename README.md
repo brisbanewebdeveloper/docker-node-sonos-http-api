@@ -44,7 +44,7 @@ If you're looking this as part of a bigger home automation piece you might also 
 
 Call MCP `stop-sonos-announcement` with the original destination, for example `{"targetType":"room","target":"Living Room"}`, `{"targetType":"preset","target":"Dinner"}` or `{"targetType":"all"}`. The corresponding rebuilt backend routes are `GET /stopannouncement/room/Living%20Room`, `GET /stopannouncement/preset/Dinner` and `GET /stopannouncement/all`. All matches only announcements started with sayall or clipall.
 
-The response reports the number of matching requests cancelled. Zero means none were active. Cancellation during synthesis prevents later playback. An in-flight speaker command can finish before restoration. Overlapping playback on the same room or during grouped announcements returns an error. Tracking is local to the running backend and clears on restart.
+The response reports the number of matching requests cancelled. Zero means none were active. Room names are case-insensitive. Preset names require exact case. Cancellation during synthesis prevents later playback. An in-flight speaker command can finish before restoration. Overlapping playback in the same original group or during grouped announcements returns an error. Tracking is local to the running backend and clears on restart.
 
 ## Discover speech and playback capabilities
 
