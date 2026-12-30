@@ -5,6 +5,7 @@ import {
   buildClipRequestPath,
   buildSpeechRequestPath,
   createSonosApiClient,
+  readSonosApiTimeoutMs,
   SonosApiError,
   validateClipName
 } from '../lib/sonos-api-client.js';
@@ -35,6 +36,25 @@ async function withServer(handler, run) {
     });
   }
 }
+
+test('MCP uses a 45-second Sonos timeout unless explicitly configured', () => {
+  assert.equal(readSonosApiTimeoutMs({}), 45_000);
+  assert.equal(readSonosApiTimeoutMs({ SONOS_API_TIMEOUT_MS: '12500' }), 12_500);
+});
+
+test('configured timeout allows an 11-second mock speech response', {
+  skip: process.env.RUN_DELAYED_SONOS_TEST !== '1'
+}, async () => {
+  await withServer((req, res) => {
+    assert.equal(req.url, '/Office/say/hello');
+    res.setHeader('Content-Type', 'application/json');
+    setTimeout(() => res.end(JSON.stringify({ status: 'success' })), 11_000);
+  }, async (baseUrl) => {
+    const client = createSonosApiClient({ baseUrl, timeoutMs: readSonosApiTimeoutMs() });
+    const result = await client.speak({ targetType: 'room', target: 'Office', text: 'hello' });
+    assert.deepEqual(result.body, { status: 'success' });
+  });
+});
 
 test('explicit OpenAI voices use the existing language slot for every speech target', () => {
   for (const [targetType, route] of [

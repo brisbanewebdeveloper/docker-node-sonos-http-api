@@ -1,7 +1,11 @@
 import * as z from 'zod/v4';
 
 const DEFAULT_SONOS_API_BASE_URL = 'http://127.0.0.1:5005';
-const DEFAULT_SONOS_API_TIMEOUT_MS = 10_000;
+const DEFAULT_SONOS_API_TIMEOUT_MS = 45_000;
+
+export function readSonosApiTimeoutMs(env = process.env) {
+  return Number(env.SONOS_API_TIMEOUT_MS || DEFAULT_SONOS_API_TIMEOUT_MS);
+}
 
 const providerName = z.enum(['openai', 'polly', 'elevenlabs', 'macSay', 'microsoft', 'voicerss', 'google']);
 const selection = z.object({

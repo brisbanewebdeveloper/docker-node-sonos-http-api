@@ -71,7 +71,7 @@ The image wraps the pinned Sonos downloader at build time. Existing language and
 /saypreset/Dinner%20Bell/Dinner%20is%20ready/openai:cedar
 ```
 
-For MCP, use `speak-on-sonos` with `{"targetType":"room","target":"Office","text":"Dinner is ready","language":"openai:marin","volume":35}`. Set `SONOS_API_TIMEOUT_MS=45000` on the MCP sidecar for longer requests. Its default 10-second timeout can expire while synthesis continues.
+For MCP, use `speak-on-sonos` with `{"targetType":"room","target":"Office","text":"Dinner is ready","language":"openai:marin","volume":35}`. The MCP sidecar waits up to 45 seconds by default. Speech synthesis may continue after a timeout.
 
 For vocal style, add `"deliveryInstructions":"Warm and slow, with a short pause after the greeting."` to the MCP arguments or append `?deliveryInstructions=Warm%20and%20slow` to an OpenAI speech path. Use one nonblank line of up to 500 characters. Directions go to OpenAI separately from the spoken script. MCP applies its usual whitespace normalization to the script. Changing directions selects a separate cache entry. Avoid sensitive content in either field because request URLs may be logged.
 
@@ -241,7 +241,13 @@ Environment variables:
 * `MCP_PORT` overrides the port
 * `MCP_PATH` overrides the MCP route path
 * `SONOS_API_BASE_URL` points the sidecar at the Sonos HTTP API and defaults to `http://127.0.0.1:5005`
-* `SONOS_API_TIMEOUT_MS` overrides the Sonos API request timeout in milliseconds
+* `SONOS_API_TIMEOUT_MS` overrides the Sonos API request timeout in milliseconds (default `45000`)
+
+To check the configured timeout with an 11-second mock speech response, run this from the MCP directory. It uses only a local mock server and does not play audio.
+
+```sh
+RUN_DELAYED_SONOS_TEST=1 node --test --test-name-pattern="11-second mock speech" test/sonos-api-client.test.js
+```
 
 The sidecar exposes five tools.
 
