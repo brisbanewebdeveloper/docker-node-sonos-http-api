@@ -10,7 +10,7 @@ Read [the workflow](references/workflow.md) before generating audio.
 Use the Sound skill for separate voices, ambience and effects.
 Use the bundled mixer and playback helper.
 
-Default to 60 seconds in the Living Room at volume 20.
+Default to 60 seconds in all rooms at volume 70.
 Respect explicit user overrides.
 Omit music unless requested.
 Never substitute offline speech or retry uncertain playback.
