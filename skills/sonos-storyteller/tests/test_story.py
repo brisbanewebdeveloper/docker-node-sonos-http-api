@@ -2,6 +2,7 @@
 
 import json
 import math
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -72,7 +73,12 @@ class StoryTests(unittest.TestCase):
         marker.touch()
         repo = self.root / "alias"
         repo.symlink_to(self.root, target_is_directory=True)
-        play(self.output, repo, dry_run=True)
+        dry_run = subprocess.run(
+            [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "scripts/play_story.py"),
+             str(self.output), "--repo", str(repo), "--dry-run"],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertRegex(dry_run.stdout, r"^Dry run /clipall/story-[a-f0-9]+\.mp3/70 timeout=")
         connection.assert_not_called()
         self.assertEqual(list(clips.iterdir()), [])
         for room, volume in [("../all", 20), ("", 0), ("Office", 101)]:
@@ -87,13 +93,13 @@ class StoryTests(unittest.TestCase):
         published, = clips.iterdir()
         self.assertEqual(published.read_bytes(), self.output.read_bytes())
         request = connection.return_value.request
-        request.assert_called_once_with("GET", f"/Living%20Room/clip/{published.name}/20")
+        request.assert_called_once_with("GET", f"/clipall/{published.name}/70")
         request.reset_mock()
         request.side_effect = TimeoutError()
         with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
-            play(self.output, repo, "Kid's Den", 12)
+            play(self.output, repo, "Kid's Den", 0)
         request.assert_called_once()
-        self.assertRegex(request.call_args.args[1], r"^/Kid%27s%20Den/clip/story-[a-f0-9]+\.mp3/12$")
+        self.assertRegex(request.call_args.args[1], r"^/Kid%27s%20Den/clip/story-[a-f0-9]+\.mp3/0$")
 
 
 if __name__ == "__main__":

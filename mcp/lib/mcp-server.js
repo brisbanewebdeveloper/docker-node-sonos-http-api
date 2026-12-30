@@ -126,14 +126,16 @@ function requireTargetWhenNeeded(value, ctx) {
   }
 }
 
+const mcpDefaults = { targetType: 'all', volume: 70, language: 'openai:sage' };
+
 function createSpeechToolSchema() {
-  return z.object({
-    targetType: z.enum(TARGET_TYPES).describe('Where to speak: one room, all rooms, or a named preset.'),
+  return z.strictObject({
+    targetType: z.enum(TARGET_TYPES).default(mcpDefaults.targetType).describe('One room, all rooms (default), or a named preset.'),
     target: z.string().trim().min(1).max(120).optional().describe('Required room or preset name when targetType is not all.'),
     text: z.string().max(MAX_TEXT_LENGTH).describe('Plain chat text to speak on Sonos.'),
-    language: z.string().trim().min(1).max(120).optional().describe('Omit for the backend default. Legacy selectors depend on the configured provider, e.g. AmyNeural for Polly. Only when authorized to send text to OpenAI, use openai or openai:marin.'),
+    language: z.string().trim().min(1).max(120).default(mcpDefaults.language).describe('Defaults to openai:sage. Require explicit authorization for OpenAI, including when omitted. Legacy selectors depend on the configured provider, e.g. AmyNeural for Polly.'),
     deliveryInstructions: deliverySchema.optional().describe('OpenAI only. Up to 500 single-line characters for tone, pacing or emphasis. Keep the spoken script in text.'),
-    volume: z.number().int().min(0).max(100).optional().describe('Optional announce volume from 0 to 100. Not supported for preset speech.')
+    volume: z.number().int().min(0).max(100).optional().describe('Volume from 0 to 100. Defaults to 70 for rooms and all. Omit for presets.')
   }).superRefine((value, ctx) => {
     requireTargetWhenNeeded(value, ctx);
 
@@ -148,11 +150,11 @@ function createSpeechToolSchema() {
 }
 
 function createClipToolSchema() {
-  return z.object({
-    targetType: z.enum(TARGET_TYPES).describe('Where to play the clip: one room, all rooms, or a named preset.'),
+  return z.strictObject({
+    targetType: z.enum(TARGET_TYPES).default(mcpDefaults.targetType).describe('One room, all rooms (default), or a named preset.'),
     target: z.string().trim().min(1).max(120).optional().describe('Required room or preset name when targetType is not all.'),
     clipName: z.string().trim().min(1).max(255).describe('Clip filename from the Sonos clips directory.'),
-    volume: z.number().int().min(0).max(100).optional().describe('Optional announce volume from 0 to 100. Not supported for preset clip playback.')
+    volume: z.number().int().min(0).max(100).optional().describe('Volume from 0 to 100. Defaults to 70 for rooms and all. Omit for presets.')
   }).superRefine((value, ctx) => {
     requireTargetWhenNeeded(value, ctx);
 
@@ -189,7 +191,7 @@ function createTextProcessingServer(options = {}) {
       version: '1.0.0'
     },
     {
-      instructions: 'Use get-sonos-capabilities for speech providers, defaults, voices and playback options. Use list-sonos-rooms for room names. Speak or play clips only when requested. Explicit OpenAI speech sends text and delivery directions externally and may incur charges.'
+      instructions: 'Use get-sonos-capabilities for MCP defaults and HTTP provider settings. Use list-sonos-rooms for room names. Speak or play clips only when requested. MCP defaults to all rooms at volume 70. Speech defaults to openai:sage. Obtain explicit authorization before using OpenAI, including by default. It sends text and delivery directions externally and may incur charges.'
     }
   );
 
@@ -199,12 +201,18 @@ function createTextProcessingServer(options = {}) {
       title: 'Get Sonos capabilities',
       description: 'Read runtime speech providers, defaults, known voices, delivery limits and audio targets without playing audio or calling a speech service. Enabled indicates configuration, not verified access.',
       inputSchema: z.object({}),
-      outputSchema: capabilitiesSchema,
+      outputSchema: capabilitiesSchema.extend({
+        mcpDefaults: z.object({
+          targetType: z.literal(mcpDefaults.targetType),
+          volume: z.literal(mcpDefaults.volume),
+          language: z.literal(mcpDefaults.language)
+        })
+      }),
       annotations: { readOnlyHint: true, idempotentHint: true }
     },
     async () => {
       try {
-        const capabilities = await sonosClient.getCapabilities();
+        const capabilities = { ...await sonosClient.getCapabilities(), mcpDefaults };
         return {
           content: [{ type: 'text', text: JSON.stringify(capabilities) }],
           structuredContent: capabilities
@@ -298,7 +306,7 @@ function createTextProcessingServer(options = {}) {
     'speak-on-sonos',
     {
       title: 'Speak on Sonos',
-      description: 'Speak aloud in a room, all rooms or a preset. Check get-sonos-capabilities for selectors. OpenAI requires explicit authorization and may incur charges. The speech result identifies the backend selection when reported.',
+      description: 'Speak aloud by default in all rooms at volume 70 using openai:sage. OpenAI requires explicit authorization to send text and directions externally and may incur charges. Check get-sonos-capabilities for selectors.',
       inputSchema: createSpeechToolSchema(),
       outputSchema: z.object({
         action: z.literal('speak-on-sonos'),
@@ -317,6 +325,7 @@ function createTextProcessingServer(options = {}) {
     async ({ targetType, target, text, language, volume, deliveryInstructions }) => {
       try {
         const normalized = normalizeChatText(text);
+        if (targetType !== 'preset') volume ??= mcpDefaults.volume;
         const result = await sonosClient.speak({
           targetType,
           target,
@@ -360,7 +369,7 @@ function createTextProcessingServer(options = {}) {
     'play-sonos-clip',
     {
       title: 'Play Sonos clip',
-      description: 'Play an existing file from the backend clips directory aloud in a room, all rooms or a preset. Supply a filename only. This does not synthesize speech.',
+      description: 'Play an existing file from the backend clips directory. Defaults to all rooms at volume 70. Supply a filename only. This does not synthesize speech.',
       inputSchema: createClipToolSchema(),
       outputSchema: z.object({
         action: z.literal('play-sonos-clip'),
@@ -375,6 +384,7 @@ function createTextProcessingServer(options = {}) {
     },
     async ({ targetType, target, clipName, volume }) => {
       try {
+        if (targetType !== 'preset') volume ??= mcpDefaults.volume;
         const result = await sonosClient.playClip({
           targetType,
           target,

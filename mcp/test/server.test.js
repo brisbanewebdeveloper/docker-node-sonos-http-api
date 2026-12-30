@@ -282,6 +282,9 @@ test('MCP discovery projects public settings and styled requests preserve the ba
     await withClient({ sonosApiBaseUrl: url }, async client => {
       const result = await client.callTool({ name: 'get-sonos-capabilities', arguments: {} });
       assert.equal(result.structuredContent.defaultProvider, 'polly');
+      assert.deepEqual(result.structuredContent.mcpDefaults, {
+        targetType: 'all', volume: 70, language: 'openai:sage'
+      });
       assert.equal(result.structuredContent.providers.openai.voice, 'cedar');
       assert.deepEqual(result.structuredContent.providers.openai.selectors, ['openai', 'openai:<voice>']);
       assert.equal(result.structuredContent.providers.openai.deliveryInstructions, true);
@@ -292,8 +295,8 @@ test('MCP discovery projects public settings and styled requests preserve the ba
       assert.doesNotMatch(JSON.stringify(result), /private/);
       assert.deepEqual(urls, ['/sonos-capabilities']);
       for (const [targetType, target, path] of [
-        ['room', 'Office', '/Office/say/Hello/openai'],
-        ['all', undefined, '/sayall/Hello/openai'],
+        ['room', 'Office', '/Office/say/Hello/openai/70'],
+        ['all', undefined, '/sayall/Hello/openai/70'],
         ['preset', 'Bell', '/saypreset/Bell/Hello/openai']
       ]) {
         const deliveryInstructions = 'Slow & warm + 50% / 日本語';
@@ -309,6 +312,35 @@ test('MCP discovery projects public settings and styled requests preserve the ba
   });
 });
 
+test('MCP playback defaults preserve named rooms, zero volume and preset routing', async () => {
+  const urls = [];
+  await withServer((req, res) => {
+    urls.push(req.url);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ status: 'success' }));
+  }, async ({ url }) => {
+    await withClient({ sonosApiBaseUrl: url }, async client => {
+      for (const [name, input, expected] of [
+        ['speak-on-sonos', { text: 'Hello' }, '/sayall/Hello/openai%3Asage/70'],
+        ['play-sonos-clip', { clipName: 'bell.mp3' }, '/clipall/bell.mp3/70'],
+        ['play-sonos-clip', { targetType: 'room', target: 'Office', clipName: 'bell.mp3', volume: 0 }, '/Office/clip/bell.mp3/0'],
+        ['play-sonos-clip', { targetType: 'preset', target: 'Bell', clipName: 'bell.mp3' }, '/clippreset/Bell/bell.mp3']
+      ]) {
+        const result = await client.callTool({ name, arguments: input });
+        assert.equal(result.structuredContent.requestPath, expected);
+        assert.equal(urls.at(-1), expected);
+      }
+      const count = urls.length;
+      for (const name of ['speak-on-sonos', 'play-sonos-clip']) {
+        const input = name === 'speak-on-sonos' ? { text: 'Hello' } : { clipName: 'bell.mp3' };
+        const result = await client.callTool({ name, arguments: { ...input, target: 'Office' } });
+        assert.equal(result.isError, true);
+      }
+      assert.equal(urls.length, count);
+    });
+  });
+});
+
 test('invalid directions and old backends cannot trigger styled announcements', async () => {
   const urls = [];
   await withServer((req, res) => {
@@ -320,14 +352,14 @@ test('invalid directions and old backends cannot trigger styled announcements', 
       const speak = (language, deliveryInstructions) => client.callTool({
         name: 'speak-on-sonos', arguments: { targetType: 'all', text: 'Hello', language, deliveryInstructions }
       });
-      for (const language of [undefined, 'Amy', 'openai:']) {
+      for (const language of ['Amy', 'openai:']) {
         assert.equal((await speak(language, 'slow')).isError, true);
       }
       for (const invalid of ['  ', 'a\nb', 'x'.repeat(501)]) {
         assert.equal((await speak('openai', invalid)).isError, true);
       }
       assert.deepEqual(urls, []);
-      const answer = await speak('openai', 'slow');
+      const answer = await speak(undefined, 'slow');
       assert.equal(answer.isError, true);
       assert.match(answer.content[0].text, /capabilities unavailable/);
       assert.doesNotMatch(JSON.stringify(answer), /private/);
@@ -394,7 +426,7 @@ test('MCP server rejects preset speech volume overrides', async () => {
 
 test('MCP server surfaces missing room errors from the Sonos API', async () => {
   await withServer((req, res) => {
-    assert.equal(req.url, '/Office/say/Dinner%20is%20ready');
+    assert.equal(req.url, '/Office/say/Dinner%20is%20ready/openai%3Asage/70');
     res.statusCode = 404;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.end(JSON.stringify({ status: 'error', error: "Player 'Office' not found." }));

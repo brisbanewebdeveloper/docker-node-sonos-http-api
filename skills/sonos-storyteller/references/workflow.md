@@ -1,6 +1,6 @@
 # Make and play a Sonos story
 
-Use this workflow when the user asks to hear a story on Sonos, including natural requests such as “Tell the kids a bedtime story through the living room speakers” when Sonos is established. A written story, an announcement, speech synthesis alone, or playback of an existing clip belongs outside this workflow. Clarify ambiguous playback intent before generating. Default to Living Room, volume 20, and a 60-second original story. Honor requested room, volume, language, duration, characters and tone. Keep music out unless expressly requested. Stop and explain any unavailable capability or failed step. Never switch providers, use announcement speech as a substitute, or replay automatically.
+Use this workflow when the user asks to hear a story on Sonos, including natural requests such as “Tell the kids a bedtime story through the living room speakers” when Sonos is established. A written story, an announcement, speech synthesis alone, or playback of an existing clip belongs outside this workflow. Clarify ambiguous playback intent before generating. Default to 60 seconds in all rooms at volume 70. Cast voices automatically for open roles. Honor requested room, volume, language, duration, characters and tone. Keep music out unless expressly requested. Stop and explain any unavailable capability or failed step. Never switch providers, use announcement speech as a substitute, or replay automatically.
 
 ## Check permission and local tools
 
@@ -36,7 +36,7 @@ Run from the skill directory with the actual absolute paths.
 
 ```bash
 python3 -B scripts/mix_story.py /private/session/timeline.json /private/session/story.mp3
-python3 -B scripts/play_story.py /private/session/story.mp3 --repo /absolute/source --room "Living Room" --volume 20 --dry-run
+python3 -B scripts/play_story.py /private/session/story.mp3 --repo /absolute/source --dry-run
 ```
 
 Choose a fresh output filename for each render. Check the measured duration, decode and peak checks, then review the audio for intelligible words, balanced cues, transitions and a complete ending. Fix timing or levels and render again if needed. Dry run checks the destination and recording locally without copying or contacting Sonos.
@@ -46,7 +46,7 @@ Choose a fresh output filename for each render. Check the measured duration, dec
 For an authorized playback request, use the reviewed arguments once without `--dry-run`.
 
 ```bash
-python3 -B scripts/play_story.py /private/session/story.mp3 --repo /absolute/source --room "Living Room" --volume 20
+python3 -B scripts/play_story.py /private/session/story.mp3 --repo /absolute/source
 ```
 
-Only the verified final MP3 is published under a unique name in the resolved repository's clips directory. The helper requests the room clip once with a timeout of the rounded-up recording length plus 30 seconds. A timeout or unexpected response can occur after playback starts. Report uncertainty and check the room before any separately authorized retry. Report the API result, room and duration. Leave the published clip available for Sonos to fetch.
+Only the verified final MP3 is published under a unique name in the resolved repository's clips directory. The default route is `/clipall/<filename>/70`. For a named destination and custom volume, add `--room "Living Room" --volume 20` to both commands. The helper requests playback once with a timeout of the rounded-up recording length plus 30 seconds. A timeout or unexpected response can occur after playback starts. Report uncertainty and check the destination before any separately authorized retry. Report the API result, destination and duration. Leave the published clip available for Sonos to fetch.

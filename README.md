@@ -257,6 +257,10 @@ The sidecar exposes five tools.
 * `speak-on-sonos` delegates plain-text announcements to the existing Sonos HTTP API for one room, all rooms, or a preset
 * `play-sonos-clip` delegates clip playback to the existing Sonos HTTP API for one room, all rooms, or a preset
 
+MCP playback defaults to all rooms at volume 70. With explicit authorization to send text and delivery directions to OpenAI, use `{"text":"Dinner is ready"}` with `speak-on-sonos` for `openai:sage`. Charges may apply. For a local clip, use `{"clipName":"bell.mp3"}` with `play-sonos-clip`. Set `targetType` to `room` with a named `target` for one room. Explicit volume 0 is valid. Stop requires an explicit destination.
+
+`get-sonos-capabilities` reports these settings under `mcpDefaults`. Its `language` applies only to speech. `defaultProvider` describes direct HTTP requests with no selector.
+
 Client expectations:
 
 * Send one plain text string in the `text` argument

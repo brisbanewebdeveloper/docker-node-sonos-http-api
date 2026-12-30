@@ -14,10 +14,11 @@ from urllib.parse import quote
 from mix_story import verify
 
 
-def play(story: Path, repo: Path, room: str = "Living Room", volume: int = 20,
+def play(story: Path, repo: Path, room: str | None = None, volume: int = 70,
          dry_run: bool = False) -> None:
-    if not room.strip() or room in {".", ".."} or not room.isprintable() or any(
-        char in room for char in "/\\?#%"
+    if room is not None and (
+        not room.strip() or room in {".", ".."} or not room.isprintable()
+        or any(char in room for char in "/\\?#%")
     ):
         raise ValueError("invalid room")
     if type(volume) is not int or not 0 <= volume <= 100:
@@ -29,7 +30,8 @@ def play(story: Path, repo: Path, room: str = "Living Room", volume: int = 20,
     duration = verify(story)
     timeout = math.ceil(duration) + 30
     name = f"story-{uuid.uuid4().hex}.mp3"
-    route = f"/{quote(room, safe='')}/clip/{name}/{volume}"
+    destination = "clipall" if room is None else f"{quote(room, safe='')}/clip"
+    route = f"/{destination}/{name}/{volume}"
     if dry_run:
         print(f"Dry run {route} timeout={timeout}s")
         return
@@ -63,8 +65,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("story", type=Path)
     parser.add_argument("--repo", required=True, type=Path)
-    parser.add_argument("--room", default="Living Room")
-    parser.add_argument("--volume", default=20, type=int)
+    parser.add_argument("--room", help="Named room (defaults to all rooms)")
+    parser.add_argument("--volume", default=70, type=int)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     try:
